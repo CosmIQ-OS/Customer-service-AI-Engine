@@ -14,6 +14,7 @@ import type { QuoteRecord } from '../db/repositories/quotes.js';
 import * as contractProposalsRepo from '../db/repositories/contract-proposals.js';
 import * as settingsRepo from '../db/repositories/settings.js';
 import * as notificationsRepo from '../db/repositories/notifications.js';
+import * as dedupRepo from '../db/repositories/dedup.js';
 import { extractEmailFromText, isIntakeReady, type IntakeStatus } from '../intake/intake.js';
 import { detectLanguage } from '../intake/language.js';
 import { PricingAgent } from '../pricing/pricing-agent.js';
@@ -347,7 +348,7 @@ export class SupportEngine {
         `Service: ${queued.service_name}\n` +
         `Customer: ${queued.external_user_id} (${queued.channel})\n` +
         `Total: ${(queued.total_paise / 100).toFixed(2)} INR at ${queued.margin_percent}% margin.`,
-    );
+    ).catch((err) => console.error('[support-engine] alertOperators failed:', err));
     return { quote: queued, items: await quotesRepo.listQuoteItems(this.db, queued.id) };
   }
 
@@ -521,14 +522,16 @@ export class SupportEngine {
 
   private async deliverQuoteMessage(quote: QuoteRecord, text: string, event: string): Promise<boolean> {
     const sessionId = quote.session_id ?? '';
-    await messagesRepo.appendMessage(this.db, {
-      session_id: sessionId,
-      channel: quote.channel,
-      external_user_id: quote.external_user_id,
-      role: 'assistant',
-      content: text,
-      tenant_id: this.config.tenantId,
-    });
+    if (quote.session_id) {
+      await messagesRepo.appendMessage(this.db, {
+        session_id: quote.session_id,
+        channel: quote.channel,
+        external_user_id: quote.external_user_id,
+        role: 'assistant',
+        content: text,
+        tenant_id: this.config.tenantId,
+      });
+    }
 
     let delivered = false;
     const adapter = this.adapters.get(quote.channel);
@@ -568,6 +571,25 @@ export class SupportEngine {
   }
 
   async handleMessage(msg: InboundMessage): Promise<EngineResponse> {
+    const rawMsgId = msg.metadata?.messageId ?? msg.metadata?.id;
+    const externalMessageId =
+      typeof rawMsgId === 'string' || typeof rawMsgId === 'number' ? String(rawMsgId) : undefined;
+    const claim = await dedupRepo.claimInboundMessage(this.db, {
+      channel: msg.channel,
+      externalUserId: msg.externalUserId,
+      text: msg.text,
+      externalMessageId,
+      burstWindowSeconds: msg.channel === 'whatsapp' || Boolean(externalMessageId) ? 8 : 0,
+    });
+    if (!claim.claimed) {
+      return {
+        reply: '',
+        intent: 'duplicate_ignored',
+        sessionId: '',
+        data: { duplicate: true, reason: claim.reason },
+      };
+    }
+
     if (msg.channel === 'whatsapp') {
       const adminCheck = await this.leadNotifier.handleInboundWhatsappAdminCheck(msg.externalUserId, msg.text);
       if (adminCheck.intercepted) {
@@ -729,7 +751,7 @@ export class SupportEngine {
           `Customer: ${session.external_user_id}\n` +
           `Message: ${msg.text.slice(0, 400)}\n` +
           `Open it in the dashboard and take over the conversation.`,
-      );
+      ).catch((err) => console.error('[support-engine] alertOperators failed:', err));
     }
     const guarded = guardPrice(result.reply);
     const reply = guarded.reply;
