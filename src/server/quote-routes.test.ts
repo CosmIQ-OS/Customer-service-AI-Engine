@@ -602,4 +602,50 @@ describe('quote API', () => {
     assert.equal(dlPdf.status, 200);
     assert.match(dlPdf.headers.get('content-disposition') ?? '', /^attachment;/);
   });
+
+  it('generates AI proposal drafts and persists custom sections and tables', async () => {
+    const generateRes = await fetch(`${base}/api/contract-proposals/generate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        brief: 'Create a proposal for an AI support agent covering phases and payments.',
+        clientCompany: 'Acme AI Pvt Ltd',
+        serviceName: 'WhatsApp Agent Services',
+      }),
+    });
+    assert.equal(generateRes.status, 200);
+    const draft = (await generateRes.json()) as {
+      scopeOfProject: string;
+      phasesTable: unknown[];
+      paymentsTable: unknown[];
+      customSections: unknown[];
+    };
+    assert.ok(draft.scopeOfProject.length > 0);
+    assert.ok(Array.isArray(draft.phasesTable));
+    assert.ok(Array.isArray(draft.paymentsTable));
+    assert.ok(Array.isArray(draft.customSections));
+
+    const createRes = await fetch(`${base}/api/contract-proposals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        clientCompany: 'Acme AI Pvt Ltd',
+        customSections: [{ heading: 'Assumptions', content: 'Access within one week.' }],
+        phasesTable: [{ phase: 'Discovery', activities: 'Workshops', timeline: 'Week 1' }],
+        paymentsTable: [{ milestone: 'Kick-off', trigger: 'Signature', amount: 'As agreed', due: 'Day 1' }],
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()) as { id: number };
+
+    const getRes = await fetch(`${base}/api/contract-proposals/${created.id}`, { headers: { cookie } });
+    assert.equal(getRes.status, 200);
+    const stored = (await getRes.json()) as {
+      custom_sections: Array<{ heading: string; content: string }>;
+      section_tables: { phases?: unknown[]; payments?: unknown[] };
+    };
+    assert.deepEqual(stored.custom_sections, [{ heading: 'Assumptions', content: 'Access within one week.' }]);
+    assert.equal(stored.section_tables.phases?.length, 1);
+    assert.equal(stored.section_tables.payments?.length, 1);
+  });
 });

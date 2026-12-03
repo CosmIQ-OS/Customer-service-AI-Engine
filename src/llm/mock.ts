@@ -1,5 +1,5 @@
 import type { ChatReply, ChatRequest, LLMProvider, ToolCall } from './types.js';
-import { PRICING_AGENT_MARKER } from './prompts.js';
+import { PRICING_AGENT_MARKER, PROPOSAL_WRITER_MARKER } from './prompts.js';
 
 const ZERO_USAGE = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
 
@@ -23,6 +23,9 @@ export class MockLLMProvider implements LLMProvider {
     const system = request.messages[0];
     if (system?.role === 'system' && system.content.startsWith(PRICING_AGENT_MARKER)) {
       return reply(mockPricingSelection(request));
+    }
+    if (system?.role === 'system' && system.content.startsWith(PROPOSAL_WRITER_MARKER)) {
+      return reply(mockProposalDraft(request));
     }
 
     const lastUserIndex = request.messages.map((message) => message.role).lastIndexOf('user');
@@ -127,6 +130,35 @@ function mockPricingSelection(request: ChatRequest): string {
       reason: 'Matched the customer request against the price table.',
     })),
     notes: 'Deterministic mock selection from the active price table.',
+  });
+}
+
+/** Deterministic proposal draft used by the mock provider for tests and local development. */
+function mockProposalDraft(request: ChatRequest): string {
+  const prompt = request.messages[request.messages.length - 1]?.content ?? '';
+  const client = /Client company:\s*(.+)/.exec(prompt)?.[1]?.trim() || 'the client';
+
+  return JSON.stringify({
+    scopeOfProject: `Design, build, and hand over an AI-assisted operations workflow for ${client}. The engagement covers discovery, implementation, integration, and a supported pilot.`,
+    phasesAndTimeline: 'The project is delivered in three phases over an agreed timeline, followed by a supported pilot before full rollout.',
+    phasesTable: [
+      { phase: 'Discovery', activities: 'Requirements workshops, process mapping, and success criteria.', timeline: 'Week 1' },
+      { phase: 'Implementation', activities: 'Build the workflows, integrations, and admin controls.', timeline: 'Weeks 2-5' },
+      { phase: 'Pilot & Handover', activities: 'Pilot with the client team, refine, and hand over documentation.', timeline: 'Weeks 6-8' },
+    ],
+    paymentSchedules: 'Payments are tied to the delivery milestones below and invoiced on the agreed terms.',
+    paymentsTable: [
+      { milestone: 'Kick-off', trigger: 'Signed proposal', amount: 'As per the agreed commercial quote', due: 'On signature' },
+      { milestone: 'Implementation complete', trigger: 'Handover of the working system', amount: 'As per the agreed commercial quote', due: 'On acceptance' },
+      { milestone: 'Pilot close', trigger: 'Successful pilot sign-off', amount: 'As per the agreed commercial quote', due: 'On sign-off' },
+    ],
+    successMetrics: 'Success is measured by verified workflow completion, reduced manual effort, and agreed response-time targets during the pilot.',
+    ongoingCost: 'Post-launch hosting, model usage, and maintenance are billed as agreed with the client and reviewed at the end of the pilot.',
+    supportAndWarranty: 'Includes defect fixes and operational support during the pilot, with clear response targets and a documented escalation path.',
+    dataPrivacy: 'Data remains isolated per client, access is role-based, and confidential information is handled under the agreed NDA.',
+    customSections: [
+      { heading: 'Assumptions', content: 'Timely access to client stakeholders, systems, and sample data is required for the stated timeline.' },
+    ],
   });
 }
 

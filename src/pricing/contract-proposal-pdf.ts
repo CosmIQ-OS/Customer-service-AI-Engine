@@ -1,6 +1,101 @@
 import PDFDocument from 'pdfkit';
 import type { ContractProposalRecord } from '../db/repositories/contract-proposals.js';
 
+interface TableColumn {
+  header: string;
+  key: string;
+  weight: number;
+}
+
+const PHASE_COLUMNS: TableColumn[] = [
+  { header: 'Phase', key: 'phase', weight: 0.22 },
+  { header: 'Activities', key: 'activities', weight: 0.53 },
+  { header: 'Timeline', key: 'timeline', weight: 0.25 },
+];
+
+const PAYMENT_COLUMNS: TableColumn[] = [
+  { header: 'Milestone', key: 'milestone', weight: 0.25 },
+  { header: 'Trigger', key: 'trigger', weight: 0.35 },
+  { header: 'Amount', key: 'amount', weight: 0.22 },
+  { header: 'Due', key: 'due', weight: 0.18 },
+];
+
+/** Draws a bordered, word-wrapped table that repeats its header across page breaks. */
+function renderTable(
+  doc: PDFKit.PDFDocument,
+  columns: TableColumn[],
+  rows: ReadonlyArray<object>,
+  margin: number,
+  pageWidth: number,
+): void {
+  const padding = 5;
+  const fontSize = 8.5;
+  const lineGap = 2;
+  const bottomLimit = doc.page.height - doc.page.margins.bottom;
+  const totalWeight = columns.reduce((sum, column) => sum + column.weight, 0);
+  const widths = columns.map((column) => (pageWidth * column.weight) / totalWeight);
+
+  const drawHeader = () => {
+    doc.font('Helvetica-Bold').fontSize(fontSize).fillColor('#111111');
+    const height = Math.max(
+      ...columns.map(
+        (column, index) =>
+          doc.heightOfString(column.header, { width: widths[index] - padding * 2, lineGap }) + padding * 2,
+      ),
+      22,
+    );
+    const top = doc.y;
+    let cursor = margin;
+    columns.forEach((column, index) => {
+      doc.rect(cursor, top, widths[index], height).fillAndStroke('#f4f0e6', '#d8d2c4');
+      doc.fillColor('#111111').text(column.header, cursor + padding, top + padding, {
+        width: widths[index] - padding * 2,
+        lineGap,
+      });
+      cursor += widths[index];
+    });
+    doc.y = top + height;
+  };
+
+  drawHeader();
+
+  for (const row of rows) {
+    doc.font('Helvetica').fontSize(fontSize).fillColor('#222222');
+    const height = Math.max(
+      ...columns.map(
+        (column, index) =>
+          doc.heightOfString(cellText(row, column.key), { width: widths[index] - padding * 2, lineGap }) +
+          padding * 2,
+      ),
+      18,
+    );
+
+    if (doc.y + height > bottomLimit) {
+      doc.addPage();
+      drawHeader();
+    }
+
+    const top = doc.y;
+    let cursor = margin;
+    columns.forEach((column, index) => {
+      doc.rect(cursor, top, widths[index], height).stroke('#d8d2c4');
+      doc.fillColor('#222222').text(cellText(row, column.key), cursor + padding, top + padding, {
+        width: widths[index] - padding * 2,
+        lineGap,
+      });
+      cursor += widths[index];
+    });
+    doc.y = top + height;
+  }
+
+  doc.y += 10;
+}
+
+function cellText(row: object, key: string): string {
+  const value = (row as Record<string, unknown>)[key];
+  return typeof value === 'string' ? value : '';
+}
+
 function decodeSignatureImage(dataUrl: string): Buffer | null {
   if (!dataUrl || typeof dataUrl !== 'string') return null;
   const match = /^data:image\/(?:png|jpe?g);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
@@ -119,6 +214,40 @@ export function generateContractProposalPdf(proposal: ContractProposalRecord): P
         doc.y += 5;
 
         doc.fillColor('#222222').font('Helvetica').fontSize(10.5).text(text, margin, doc.y, {
+          width: pageWidth,
+          lineGap: 3.5,
+        });
+        doc.y += 14;
+
+        if (section.title === 'Phases and Timeline' && proposal.section_tables?.phases?.length) {
+          renderTable(doc, PHASE_COLUMNS, proposal.section_tables.phases, margin, pageWidth);
+        }
+        if (section.title === 'Payment Schedules' && proposal.section_tables?.payments?.length) {
+          renderTable(doc, PAYMENT_COLUMNS, proposal.section_tables.payments, margin, pageWidth);
+        }
+
+        sectionNumber += 1;
+      }
+
+      // Custom sections (manual + AI-proposed), rendered after the fixed seven.
+      for (const custom of proposal.custom_sections ?? []) {
+        const heading = (custom.heading || '').trim() || 'Additional Information';
+        const body = (custom.content || '').trim();
+        if (!body) continue;
+
+        if (doc.y > doc.page.height - 130) {
+          doc.addPage();
+        }
+
+        doc.fillColor('#111111').font('Helvetica-Bold').fontSize(12.5).text(
+          `${sectionNumber}. ${heading}`,
+          margin,
+          doc.y,
+          { width: pageWidth },
+        );
+        doc.y += 5;
+
+        doc.fillColor('#222222').font('Helvetica').fontSize(10.5).text(body, margin, doc.y, {
           width: pageWidth,
           lineGap: 3.5,
         });

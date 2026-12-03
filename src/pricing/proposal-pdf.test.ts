@@ -70,6 +70,11 @@ test('generateContractProposalPdf creates a valid contract PDF with optional sec
     ongoing_cost: '',
     support_and_warranty: 'Full pilot support and maintenance included.',
     data_privacy: 'Strict data isolation and confidentiality.',
+    custom_sections: [{ heading: 'Assumptions', content: 'Client provides system access within one week.' }],
+    section_tables: {
+      phases: [{ phase: 'Discovery', activities: 'Workshops and process mapping.', timeline: 'Week 1' }],
+      payments: [{ milestone: 'Kick-off', trigger: 'Signed proposal', amount: 'Rs. 15,000', due: 'On signature' }],
+    },
     include_signing: true,
     signer_name: 'Rinshid VP',
     signer_designation: 'Co-Founder',

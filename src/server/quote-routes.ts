@@ -110,6 +110,32 @@ const proposalSettingsSchema = z.object({
 
 const contractProposalStatusEnum = z.enum(['sent', 'pending', 'accepted', 'rejected']);
 
+const proposalPhaseRowSchema = z.object({
+  phase: z.string().max(300),
+  activities: z.string().max(20_000),
+  timeline: z.string().max(300),
+});
+
+const proposalPaymentRowSchema = z.object({
+  milestone: z.string().max(300),
+  trigger: z.string().max(20_000),
+  amount: z.string().max(300),
+  due: z.string().max(300),
+});
+
+const proposalCustomSectionSchema = z.object({
+  heading: z.string().max(200),
+  content: z.string().max(20_000),
+});
+
+const generateContractProposalSchema = z.object({
+  brief: z.string().trim().min(1, 'A project brief is required').max(10_000),
+  clientCompany: z.string().max(255).optional(),
+  clientName: z.string().max(255).optional(),
+  serviceName: z.string().max(255).optional(),
+  channel: z.string().max(50).optional(),
+});
+
 const createContractProposalSchema = z.object({
   intakeId: z.number().int().positive().nullable().optional(),
   sessionId: z.string().nullable().optional(),
@@ -129,6 +155,9 @@ const createContractProposalSchema = z.object({
   ongoingCost: z.string().max(50_000).optional(),
   supportAndWarranty: z.string().max(50_000).optional(),
   dataPrivacy: z.string().max(50_000).optional(),
+  customSections: z.array(proposalCustomSectionSchema).max(10).optional(),
+  phasesTable: z.array(proposalPhaseRowSchema).max(20).optional(),
+  paymentsTable: z.array(proposalPaymentRowSchema).max(20).optional(),
   includeSigning: z.boolean().optional(),
   signerName: z.string().max(255).optional(),
   signerDesignation: z.string().max(255).optional(),
@@ -355,13 +384,33 @@ export function createQuoteRouter(engine: SupportEngine): Router {
     res.json({ proposals: await engine.listContractProposals(limit) });
   }));
 
+  router.post('/contract-proposals/generate', asyncHandler(async (req, res) => {
+    const parsed = generateContractProposalSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.flatten() });
+    }
+    try {
+      const draft = await engine.generateContractProposalDraft(parsed.data);
+      res.json(draft);
+    } catch (err) {
+      res.status(422).json({
+        error: err instanceof Error ? err.message : 'Could not generate the proposal draft.',
+      });
+    }
+  }));
+
   router.post('/contract-proposals', asyncHandler(async (req, res) => {
     const parsed = createContractProposalSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.flatten() });
     }
+    const { phasesTable, paymentsTable, ...rest } = parsed.data;
     const created = await engine.createContractProposal({
-      ...parsed.data,
+      ...rest,
+      sectionTables: {
+        phases: phasesTable && phasesTable.length > 0 ? phasesTable : undefined,
+        payments: paymentsTable && paymentsTable.length > 0 ? paymentsTable : undefined,
+      },
       createdBy: res.locals.admin?.username || 'admin',
     });
     res.status(201).json(created);

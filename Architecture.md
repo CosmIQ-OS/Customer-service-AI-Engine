@@ -581,6 +581,8 @@ The dashboard also supports manually constructed:
 
 Manual invoices reuse quote-related tables but have separate numbering and statuses. Contract proposals have their own repository/table.
 
+Contract proposals can also be drafted by the configured LLM. From the New Proposal modal, the admin describes the project in the "Chat with AI" panel; `POST /api/contract-proposals/generate` (backed by `src/pricing/proposal-writer.ts`) returns structured content for the seven standard sections plus optional phase/payment table rows and custom sections. `custom_sections` and `section_tables` are stored as JSONB on `contract_proposals`, and the PDF renders the tables as bordered tables and any custom sections after the fixed seven. With `LLM_PROVIDER=mock` the drafter returns a deterministic sample so tests and local development need no credentials.
+
 PDFs are generated on demand with PDFKit rather than stored as files.
 
 ---

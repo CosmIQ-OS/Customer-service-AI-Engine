@@ -19,6 +19,7 @@ import { extractEmailFromText, isIntakeReady, type IntakeStatus } from '../intak
 import { detectLanguage } from '../intake/language.js';
 import { PricingAgent } from '../pricing/pricing-agent.js';
 import { QuoteBuilder, type BuiltQuote } from '../pricing/quote-builder.js';
+import { generateProposalDraft, type ProposalDraftInput } from '../pricing/proposal-writer.js';
 import { ApprovalService, toSqlTimestamp } from '../approvals/approval-service.js';
 import {
   approvedQuoteMessage,
@@ -219,6 +220,9 @@ export class SupportEngine {
   }
   updateContractProposalStatus(id: number, status: contractProposalsRepo.ContractProposalStatus) {
     return contractProposalsRepo.updateContractProposalStatus(this.db, id, status);
+  }
+  generateContractProposalDraft(input: ProposalDraftInput) {
+    return generateProposalDraft(this.config.llm, this.config.model, input);
   }
 
   async recordWebsiteLead(input: {
