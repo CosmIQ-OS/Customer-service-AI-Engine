@@ -19,6 +19,10 @@ import { createPricingRouter } from './pricing-routes.js';
 import { createQuoteRouter } from './quote-routes.js';
 import { createConversationRouter } from './conversation-routes.js';
 import { createNotificationRouter } from './notification-routes.js';
+import { createCrmRouter } from './crm-routes.js';
+import { createFinanceRouter } from './finance-routes.js';
+import { createNextcloudRouter } from './nextcloud-routes.js';
+import type { NextcloudTasks } from '../tools/nextcloud.js';
 
 export interface AppOptions {
   auth: AdminAuth;
@@ -29,6 +33,7 @@ export interface AppOptions {
   webhookSecret?: string;
   whatsappVerifyToken?: string;
   whatsappAppSecret?: string;
+  nextcloud?: NextcloudTasks;
 }
 
 const MAX_PG_INT4 = 2_147_483_647;
@@ -254,6 +259,18 @@ export function createApp(engine: SupportEngine, options: AppOptions) {
   app.use('/api', createNotificationRouter(engine));
   app.use('/api', createQuoteRouter(engine));
   app.use('/api', createConversationRouter(engine));
+  app.use('/api', createCrmRouter(engine.db, engine.tenantId));
+  app.use('/api', createFinanceRouter(engine.db));
+  app.use('/api', createNextcloudRouter(options.nextcloud));
+  app.post('/api/founder/ask', asyncHandler(async (req, res) => {
+    const input = z.strictObject({ text: z.string().trim().min(1).max(2000), calendar: z.string().min(1).max(1024).optional() }).safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'Enter a valid request.' });
+    try {
+      res.json(await engine.founderCommand(input.data, String(res.locals.admin.id), options.nextcloud));
+    } catch {
+      res.status(502).json({ error: 'Could not complete the request. Check the selected calendar or try a more specific question.' });
+    }
+  }));
 
   app.get('/api/dashboard/summary', asyncHandler(async (_req, res) => {
     const [services, requests, logs, faqs, intakes] = await Promise.all([

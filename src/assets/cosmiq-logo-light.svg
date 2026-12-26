@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 68" width="280" height="68">
+  <!-- CosmIQ Official Primary Horizontal Lockup — Option 2 Superscript Exponent (Light Paper Mode) -->
+  <rect width="280" height="68" fill="#f4f1ea"/>
+  <rect x="1" y="1" width="278" height="66" fill="none" stroke="#d8d2c4" stroke-width="1"/>
+
+  <!-- C·Q·I Isometric Cube Mark -->
+  <g transform="translate(12, 6) scale(0.28)">
+    <polygon points="34.53,58.00 100.00,20.20 142.56,44.77 127.89,53.24 100.00,37.13 63.86,58.00 100.00,78.87 127.89,62.76 142.56,71.23 100.00,95.80" fill="#0a0a0a"/>
+    <polygon points="103.93,58.00 117.02,50.44 152.38,50.44 165.48,58.00 152.38,65.56 117.02,65.56" fill="#ff5a1f"/>
+    <polygon points="96.36,102.10 30.89,64.30 30.89,139.90 96.36,177.70 96.36,154.26 81.70,145.80 81.70,152.30 45.55,131.43 45.55,89.70 81.70,110.57 81.70,117.07 96.36,125.54" fill="#22201d"/>
+    <polygon points="103.64,102.10 169.11,64.30 169.11,81.23 143.71,95.90 143.71,137.63 169.11,122.97 169.11,139.90 103.64,177.70 103.64,160.77 129.04,146.10 129.04,104.37 103.64,119.03" fill="#3a3630"/>
+  </g>
+
+  <!-- Wordmark + Superscript OS Exponent -->
+  <text x="78" y="46" fill="#0a0a0a" font-family="'Geist', -apple-system, BlinkMacSystemFont, sans-serif" font-weight="700" font-size="32" letter-spacing="-0.045em">CosmIQ</text>
+  <text x="200" y="27" fill="#ff5a1f" font-family="'Geist Mono', ui-monospace, monospace" font-weight="700" font-size="12" letter-spacing="0.06em">OS</text>
+</svg>

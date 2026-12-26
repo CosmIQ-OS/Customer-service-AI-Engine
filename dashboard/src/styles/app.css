@@ -732,7 +732,7 @@ button, input, select, textarea {
   top: 0;
   z-index: 40;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
@@ -752,7 +752,7 @@ button, input, select, textarea {
   justify-content: center;
   gap: 8px;
   min-height: 44px;
-  padding: 12px 16px;
+  padding: 12px 10px;
   background: transparent;
   border: 0;
   border-right: 1px solid var(--border-default);
@@ -770,6 +770,12 @@ button, input, select, textarea {
 
 .tab-btn:last-child {
   border-right: 0;
+}
+
+@media (max-width: 760px) {
+  .nav-tabs { position: static; }
+  .tab-btn { flex-basis: 33%; padding: 8px 6px; }
+  .tab-btn .tab-badge { display: none; }
 }
 
 .tab-btn:hover {

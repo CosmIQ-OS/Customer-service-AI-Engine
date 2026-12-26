@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { api } from './api';
 
+interface Customer { id: number; name: string; company: string; email: string; phone: string }
+
 interface ServiceItem {
   id: number;
   name: string;
@@ -62,7 +64,18 @@ export function NewProposalModal({ onClose, onSaved }: NewProposalModalProps) {
     '20+': 3.0,
   });
 
-  const [leadMode, setLeadMode] = useState<'existing' | 'custom'>('existing');
+  const [leadMode, setLeadMode] = useState<'existing' | 'custom' | 'crm'>('existing');
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customerId, setCustomerId] = useState('');
+  const [customerSearch, setCustomerSearch] = useState('');
+  useEffect(() => {
+    if (leadMode !== 'crm') return;
+    const controller = new AbortController();
+    api<{ customers: Customer[] }>(`/api/customers?status=active&limit=200&search=${encodeURIComponent(customerSearch)}`, { signal: controller.signal })
+      .then((data) => setCustomers(data.customers))
+      .catch(() => { if (!controller.signal.aborted) setError('Could not load customers.'); });
+    return () => controller.abort();
+  }, [leadMode, customerSearch]);
   const [selectedIntakeId, setSelectedIntakeId] = useState<string>('');
   const [clientName, setClientName] = useState('');
   const [clientEmail, setClientEmail] = useState('');
@@ -107,6 +120,18 @@ export function NewProposalModal({ onClose, onSaved }: NewProposalModalProps) {
       .finally(() => setLoading(false));
   }, []);
 
+  function changeMode(mode: typeof leadMode) {
+    if (leadMode === mode) return;
+    setLeadMode(mode);
+    setSelectedIntakeId('');
+    setCustomerId('');
+    setClientName('');
+    setClientEmail('');
+    setClientPhone('');
+    setChannel('direct');
+    setError('');
+  }
+
   // When an existing intake lead is selected, auto-populate client fields including work email
   function handleSelectIntake(intakeIdStr: string) {
     setSelectedIntakeId(intakeIdStr);
@@ -139,7 +164,7 @@ export function NewProposalModal({ onClose, onSaved }: NewProposalModalProps) {
   function addServiceItem(svc: ServiceItem, sizeKey: string) {
     const mult = multipliers[sizeKey] ?? 1.0;
     const baseInr = (svc.base_price_paise || 0) / 100;
-    const computedPrice = Math.round(baseInr * mult);
+    const computedPrice = Math.round(baseInr * mult * 100) / 100;
 
     const newItem: ProposalLineItem = {
       id: 'item-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
@@ -148,7 +173,7 @@ export function NewProposalModal({ onClose, onSaved }: NewProposalModalProps) {
       description: svc.name,
       unit: 'deployment',
       quantity: 1,
-      unitPriceInr: computedPrice > 0 ? computedPrice : 25000,
+      unitPriceInr: computedPrice,
     };
     setItems((prev) => [...prev, newItem]);
   }
@@ -166,10 +191,10 @@ export function NewProposalModal({ onClose, onSaved }: NewProposalModalProps) {
       id: 'custom-' + Date.now(),
       serviceId: null,
       itemCode: `CUSTOM-${items.length + 1}`,
-      description: 'Custom Workflow Integration & Architecture',
+      description: '',
       unit: 'milestone',
       quantity: 1,
-      unitPriceInr: 30000,
+      unitPriceInr: 0,
     };
     setItems((prev) => [...prev, newItem]);
   }
@@ -197,16 +222,20 @@ export function NewProposalModal({ onClose, onSaved }: NewProposalModalProps) {
         const baseInr = (svc.base_price_paise || 0) / 100;
         return {
           ...it,
-          unitPriceInr: Math.round(baseInr * newMult),
+          unitPriceInr: Math.round(baseInr * newMult * 100) / 100,
         };
       })
     );
   }
 
-  const subtotalInr = items.reduce((sum, it) => sum + (it.quantity * it.unitPriceInr), 0);
+  const subtotalInr = items.reduce((sum, it) => sum + Math.round(it.quantity * Math.round(it.unitPriceInr * 100)), 0) / 100;
   const totalInr = subtotalInr;
 
   async function submitInvoice(andDownloadPdf: boolean) {
+    if (leadMode === 'crm' && !customerId) {
+      setError('Select a customer from the CRM.');
+      return;
+    }
     if (!clientName.trim()) {
       setError('Please provide a Client or Company name.');
       return;
@@ -216,6 +245,10 @@ export function NewProposalModal({ onClose, onSaved }: NewProposalModalProps) {
       return;
     }
 
+    if (items.some((item) => !item.description.trim() || item.unitPriceInr <= 0 || item.quantity <= 0)) {
+      setError('Enter a description, quantity and price for each item.');
+      return;
+    }
     setBusy(true);
     setError('');
 
@@ -223,6 +256,7 @@ export function NewProposalModal({ onClose, onSaved }: NewProposalModalProps) {
       const selectedIntake = intakes.find((i) => String(i.id) === selectedIntakeId);
 
       const payload = {
+        customerId: customerId ? Number(customerId) : null,
         sessionId: selectedIntake?.session_id || null,
         channel: channel || 'direct',
         externalUserId: clientPhone || clientEmail || clientName,
@@ -296,23 +330,32 @@ export function NewProposalModal({ onClose, onSaved }: NewProposalModalProps) {
                   <button
                     type="button"
                     className={`btn btn-sm ${leadMode === 'existing' ? 'primary' : 'secondary'}`}
-                    onClick={() => setLeadMode('existing')}
+                    onClick={() => changeMode('existing')}
                   >
                     Select From Inbound Leads
                   </button>
+                  <button type="button" className={`btn btn-sm ${leadMode === 'crm' ? 'primary' : 'secondary'}`} onClick={() => changeMode('crm')}>CRM customer</button>
                   <button
                     type="button"
                     className={`btn btn-sm ${leadMode === 'custom' ? 'primary' : 'secondary'}`}
-                    onClick={() => {
-                      setLeadMode('custom');
-                      setSelectedIntakeId('');
-                    }}
+                    onClick={() => changeMode('custom')}
                   >
                     Custom / Manual Lead
                   </button>
                 </div>
               </div>
 
+              {leadMode === 'crm' && <div className="grid-2">
+                <label>Search customers<input value={customerSearch} maxLength={200} onChange={(e) => { setCustomerSearch(e.target.value); setCustomerId(''); }} /></label>
+                <label>CRM customer<select value={customerId} onChange={(e) => {
+                  setCustomerId(e.target.value);
+                  const c = customers.find((row) => String(row.id) === e.target.value);
+                  setClientName(c?.company || c?.name || ''); setClientEmail(c?.email ?? ''); setClientPhone(c?.phone ?? '');
+                }}>
+                  <option value="">Choose customer</option>
+                  {customers.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.company || c.email || c.phone || `#${c.id}`}</option>)}
+                </select></label>
+              </div>}
               {leadMode === 'existing' ? (
                 <div>
                   <label>
@@ -480,7 +523,7 @@ export function NewProposalModal({ onClose, onSaved }: NewProposalModalProps) {
                             <input
                               type="number"
                               min="0"
-                              step="500"
+                              step="0.01"
                               value={item.unitPriceInr}
                               onChange={(e) => handleItemChange(item.id, 'unitPriceInr', Math.max(0, Number(e.target.value)))}
                               style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}

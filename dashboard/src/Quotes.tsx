@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { NewProposalModal } from './NewProposalModal';
+import { InvoiceSettings } from './InvoiceSettings';
 
 interface Quote {
   id: number;
   quote_number: string;
   channel: string;
   external_user_id: string;
+  client_name?: string;
   service_name: string;
   status: string;
   margin_percent: number;
@@ -39,7 +41,8 @@ const INVOICE_STATUS_OPTIONS = [
 ] as const;
 
 function formatInr(paise: number): string {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100);
+  if (!Number.isSafeInteger(paise) || paise < 0) return '—';
+  return `₹${Math.trunc(paise / 100).toLocaleString('en-IN')}.${String(paise % 100).padStart(2, '0')}`;
 }
 
 function fmtTime(v?: string): string {
@@ -61,8 +64,8 @@ export function Quotes({ refreshKey = 0 }: { refreshKey?: number }) {
   const [message, setMessage] = useState('');
 
   const load = useCallback(async () => {
-    const list = await api<{ quotes: Quote[] }>('/api/quotes?limit=50');
-    setQuotes(list.quotes);
+    const list = await api<{ quotes: Quote[] }>('/api/quotes?kind=invoice&limit=50');
+    setQuotes(list.quotes.filter((quote) => quote.quote_number.startsWith('INV-')));
   }, []);
 
   useEffect(() => {
@@ -79,9 +82,7 @@ export function Quotes({ refreshKey = 0 }: { refreshKey?: number }) {
         body: JSON.stringify({ status }),
       });
       setQuotes((prev) => prev.map((q) => (q.id === id ? { ...q, ...updated } : q)));
-      if (detail?.quote.id === id) {
-        setDetail({ ...detail, quote: { ...detail.quote, ...updated } });
-      }
+      setDetail((current) => current?.quote.id === id ? { ...current, quote: { ...current.quote, ...updated } } : current);
       setMessage(`Invoice ${updated.quote_number} updated to ${status === 'paid' ? 'Paid Invoice' : status.toUpperCase()}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update invoice status');
@@ -124,6 +125,8 @@ export function Quotes({ refreshKey = 0 }: { refreshKey?: number }) {
       {message && <div className="banner success" style={{ marginTop: 14 }}>{message}</div>}
       {error && <div className="banner error" style={{ marginTop: 14 }}>{error}</div>}
 
+      <InvoiceSettings />
+
       <div style={{ marginTop: 16 }}>
         {quotes.length === 0 ? (
           <div
@@ -157,28 +160,25 @@ export function Quotes({ refreshKey = 0 }: { refreshKey?: number }) {
                     <tr key={quote.id}>
                       <td className="mono">{quote.quote_number}</td>
                       <td>
-                        <span className="mono small">{quote.external_user_id}</span>
+                        <span className="mono small">{quote.client_name || quote.external_user_id}</span>
                         <div className="muted small">{quote.channel}</div>
                       </td>
                       <td className="small">{quote.service_name}</td>
                       <td className="num">{formatInr(quote.total_paise)}</td>
                       <td>
-                        <select
+                        {hasKnownInvoiceStatus ? <select
                           aria-label={`Invoice status for ${quote.quote_number}`}
                           className={`lead-status-select status-${quote.status}`}
                           value={quote.status}
-                          disabled={updatingId === quote.id}
+                          disabled={updatingId !== null}
                           onChange={(e) => updateInvoiceStatus(quote.id, e.target.value)}
                         >
-                          {!hasKnownInvoiceStatus && (
-                            <option value={quote.status}>{quote.status.toUpperCase()}</option>
-                          )}
                           {INVOICE_STATUS_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
                               {opt.label}
                             </option>
                           ))}
-                        </select>
+                        </select> : <span className="pill">{quote.status.toUpperCase()}</span>}
                       </td>
                       <td className="act" style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                         <a

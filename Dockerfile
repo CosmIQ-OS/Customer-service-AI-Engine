@@ -5,6 +5,7 @@ WORKDIR /dashboard
 COPY dashboard/package.json dashboard/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY dashboard/ ./
+COPY src/assets/ /src/assets/
 RUN npm run build
 
 FROM node:22-bookworm-slim AS builder

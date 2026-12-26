@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { DEFAULT_INVOICE_BRAND, drawInvoiceBrand, type InvoiceBrand } from './invoice-brand.js';
 
 export interface ProposalPdfData {
   quoteNumber: string;
@@ -24,189 +25,122 @@ export interface ProposalPdfData {
   totalPaise: number;
   termsAndConditions?: string;
   notes?: string;
+  issuer?: InvoiceBrand;
 }
+
+const PAGE = { left: 50, right: 545.28, bottom: 785 };
+const COLORS = { ink: '#0a0a0a', text: '#22201d', muted: '#625e56', line: '#d8d2c4', paper: '#f4f1ea', accent: '#ff5a1f' };
 
 function formatInr(paise: number): string {
-  const inr = paise / 100;
-  return 'INR ' + new Intl.NumberFormat('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(inr);
+  if (!Number.isSafeInteger(paise) || paise < 0) throw new Error('Invalid invoice amount.');
+  return `INR ${Math.trunc(paise / 100).toLocaleString('en-IN')}.${String(paise % 100).padStart(2, '0')}`;
 }
 
-function formatInvoiceStatusLabel(status?: string): string {
-  if (status === 'paid') return 'PAID INVOICE';
-  if (status === 'pending') return 'PENDING';
-  return (status || 'PENDING').toUpperCase();
+function statusLabel(status?: string): string {
+  return status === 'paid' ? 'PAID' : status === 'pending' ? 'PENDING' : (status || 'PENDING').toUpperCase();
 }
 
 export function generateProposalPdf(data: ProposalPdfData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    try {
-      const doc = new PDFDocument({
-        margin: 50,
-        size: 'A4',
-        info: {
-          Title: `CosmIQ OS Invoice - ${data.quoteNumber}`,
-          Author: 'CosmIQ OS Customer Service AI Engine',
-          Subject: `Invoice for ${data.clientCompany || data.clientName}`,
-        },
-      });
+    const issuer = data.issuer ?? DEFAULT_INVOICE_BRAND;
+    const doc = new PDFDocument({ size: 'A4', margins: { top: 42, bottom: 57, left: 50, right: 50 }, bufferPages: true, info: {
+      Title: `Invoice ${data.quoteNumber}`, Author: issuer.name, Subject: `Invoice for ${data.clientCompany || data.clientName}`,
+    } });
+    const buffers: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => buffers.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(buffers)));
+    doc.on('error', reject);
 
-      const buffers: Buffer[] = [];
-      doc.on('data', (chunk) => buffers.push(chunk));
-      doc.on('end', () => resolve(Buffer.concat(buffers)));
-      doc.on('error', (err) => reject(err));
-
-      // Brand Accent Top Bar
-      doc.rect(0, 0, 595.28, 8).fill('#ff5a1f');
-
-      // Header
-      doc.fillColor('#181715').fontSize(22).font('Helvetica-Bold').text('COSMIQ OS', 50, 40);
-      doc.fillColor('#57524a').fontSize(9).font('Helvetica').text('AI NATIVE AUTOMATION & SYSTEM SOLUTIONS', 50, 66);
-      doc.fillColor('#8f8a80').fontSize(8).text('Website: cosmiqos.com  |  Support: ops@cosmiqos.com', 50, 78);
-
-      // Document Badge & Info on Right
-      doc.fillColor('#ff5a1f').fontSize(16).font('Helvetica-Bold').text('INVOICE', 360, 40, { align: 'right', width: 185 });
-      doc.fillColor('#181715').fontSize(10).font('Helvetica-Bold').text(`REF: ${data.quoteNumber}`, 360, 62, { align: 'right', width: 185 });
-      doc.fillColor('#57524a').fontSize(8).font('Helvetica').text(`Date: ${data.date}`, 360, 76, { align: 'right', width: 185 });
-      doc.text(`Status: ${formatInvoiceStatusLabel(data.status)}`, 360, 88, { align: 'right', width: 185 });
-      if (data.validUntil) {
-        doc.text(`Valid Until: ${data.validUntil}`, 360, 100, { align: 'right', width: 185 });
-      }
-
-      // Divider line
-      doc.strokeColor('#d8d2c4').lineWidth(1).moveTo(50, 114).lineTo(545.28, 114).stroke();
-
-      // Client Information Section
-      let curY = 128;
-      doc.fillColor('#ff5a1f').fontSize(8).font('Helvetica-Bold').text('INVOICE PREPARED FOR:', 50, curY);
-      doc.text('BILLING CONTEXT:', 320, curY);
-
-      curY += 14;
-      doc.fillColor('#181715').fontSize(13).font('Helvetica-Bold').text(data.clientCompany || data.clientName || 'Valued Client', 50, curY);
-      doc.fillColor('#181715').fontSize(10).font('Helvetica-Bold').text(`Channel: ${(data.channel || 'Direct').toUpperCase()}`, 320, curY);
-
-      curY += 16;
-      doc.fillColor('#57524a').fontSize(9).font('Helvetica');
-      if (data.clientCompany && data.clientName && data.clientCompany !== data.clientName) {
-        doc.text(`Attention: ${data.clientName}`, 50, curY);
-        curY += 13;
-      }
-      if (data.clientEmail) {
-        doc.text(`Email: ${data.clientEmail}`, 50, curY);
-        curY += 13;
-      }
-      if (data.clientPhone) {
-        doc.text(`Phone / ID: ${data.clientPhone}`, 50, curY);
-        curY += 13;
-      }
-
-      if (data.companySize) {
-        doc.text(`Company Size Tier: ${data.companySize} employees`, 320, 158);
-      }
-
-      curY = Math.max(curY + 15, 202);
-
-      // Section Title: Services & Invoice Summary
-      doc.fillColor('#181715').fontSize(11).font('Helvetica-Bold').text('INVOICED SERVICES & INVESTMENT SUMMARY', 50, curY);
-      curY += 18;
-
-      // Table Header
-      doc.rect(50, curY, 495.28, 22).fill('#f4f1ea');
-      doc.fillColor('#181715').fontSize(8).font('Helvetica-Bold');
-      doc.text('#', 60, curY + 6);
-      doc.text('SERVICE / DELIVERABLE', 85, curY + 6);
-      doc.text('QTY / UNIT', 310, curY + 6, { width: 65, align: 'center' });
-      doc.text('UNIT PRICE', 385, curY + 6, { width: 75, align: 'right' });
-      doc.text('TOTAL', 465, curY + 6, { width: 70, align: 'right' });
-
-      curY += 22;
-      doc.strokeColor('#d8d2c4').lineWidth(0.5);
-
-      // Table Rows
-      data.items.forEach((item, index) => {
-        const rowHeight = 26;
-        if (index % 2 === 1) {
-          doc.rect(50, curY, 495.28, rowHeight).fill('#faf8f5');
-        }
-
-        doc.fillColor('#57524a').fontSize(8).font('Helvetica').text(String(index + 1), 60, curY + 8);
-        doc.fillColor('#181715').fontSize(8.5).font('Helvetica-Bold').text(item.description, 85, curY + 8, { width: 220 });
-        doc.fillColor('#57524a').fontSize(8).font('Helvetica').text(`${item.quantity} ${item.unit || 'unit'}`, 310, curY + 8, { width: 65, align: 'center' });
-        doc.text(formatInr(item.unitPricePaise), 385, curY + 8, { width: 75, align: 'right' });
-        doc.fillColor('#181715').fontSize(8.5).font('Helvetica-Bold').text(formatInr(item.lineTotalPaise), 465, curY + 8, { width: 70, align: 'right' });
-
-        curY += rowHeight;
-        doc.moveTo(50, curY).lineTo(545.28, curY).stroke();
-      });
-
-      // Totals Box
-      curY += 10;
-      const totalBoxX = 350;
-      const totalBoxW = 195.28;
-
-      doc.fillColor('#57524a').fontSize(9).font('Helvetica').text('Subtotal:', totalBoxX, curY);
-      doc.fillColor('#181715').font('Helvetica-Bold').text(formatInr(data.subtotalPaise), totalBoxX, curY, { width: totalBoxW, align: 'right' });
-      curY += 16;
-
-      // Grand Total Highlight
-      doc.rect(totalBoxX - 10, curY - 4, totalBoxW + 10, 26).fill('#181715');
-      doc.fillColor('#ffffff').fontSize(10).font('Helvetica-Bold').text('INVOICE TOTAL:', totalBoxX, curY + 3);
-      doc.fillColor('#ff5a1f').fontSize(11).font('Helvetica-Bold').text(formatInr(data.totalPaise), totalBoxX, curY + 3, { width: totalBoxW - 5, align: 'right' });
-      curY += 36;
-
-      // Notes
-      if (data.notes) {
-        doc.fillColor('#181715').fontSize(9).font('Helvetica-Bold').text('INVOICE NOTES:', 50, curY);
-        curY += 12;
-        doc.fillColor('#57524a').fontSize(8).font('Helvetica').text(data.notes, 50, curY, { width: 495.28 });
-        curY += 24;
-      }
-
-      // Check if space is left for Terms & Conditions or add page
-      if (curY > 580) {
-        doc.addPage();
-        curY = 50;
-      }
-
-      // Terms & Conditions
-      if (data.termsAndConditions) {
-        doc.fillColor('#181715').fontSize(9.5).font('Helvetica-Bold').text('TERMS & CONDITIONS', 50, curY);
-        curY += 14;
-        doc.fillColor('#57524a').fontSize(7.5).font('Helvetica').text(data.termsAndConditions, 50, curY, {
-          width: 495.28,
-          lineGap: 3,
-        });
-        curY += doc.heightOfString(data.termsAndConditions, { width: 495.28, lineGap: 3 }) + 20;
-      }
-
-      if (curY > 670) {
-        doc.addPage();
-        curY = 50;
-      }
-
-      // Sign-off section
-      curY += 10;
-      doc.strokeColor('#d8d2c4').lineWidth(0.5).moveTo(50, curY).lineTo(545.28, curY).stroke();
-      curY += 16;
-
-      // Left: CosmIQ OS Sign-off
-      doc.fillColor('#181715').fontSize(8.5).font('Helvetica-Bold').text('ISSUED & AUTHORIZED BY:', 50, curY);
-      doc.fillColor('#57524a').fontSize(8).font('Helvetica').text('CosmIQ OS Solutions Delivery', 50, curY + 14);
-      doc.text('Date: ' + data.date, 50, curY + 26);
-
-      // Right: Client Acceptance
-      doc.fillColor('#181715').fontSize(8.5).font('Helvetica-Bold').text('ACCEPTED & CONFIRMED BY:', 320, curY);
-      doc.strokeColor('#8f8a80').lineWidth(0.5).moveTo(320, curY + 36).lineTo(520, curY + 36).stroke();
-      doc.fillColor('#8f8a80').fontSize(7.5).font('Helvetica').text('Authorized Client Signature & Date', 320, curY + 40);
-
-      // Footer
-      doc.fillColor('#b8b3a8').fontSize(7).text('CosmIQ OS Customer Service AI Engine — Confidential Commercial Invoice', 50, 790, { align: 'center', width: 495.28 });
-
-      doc.end();
-    } catch (err) {
-      reject(err);
+    const issuerBottom = drawInvoiceBrand(doc, issuer, PAGE.left, 38);
+    doc.fillColor(COLORS.accent).font('Helvetica-Bold').fontSize(19).text('INVOICE', 365, 42, { width: 180, align: 'right' });
+    doc.fillColor(COLORS.ink).font('Helvetica-Bold').fontSize(9).text(data.quoteNumber, 365, 70, { width: 180, align: 'right' });
+    doc.fillColor(COLORS.muted).font('Helvetica').fontSize(8.5).text(`Date: ${data.date}`, 365, 85, { width: 180, align: 'right' });
+    doc.text(`Status: ${statusLabel(data.status)}`, 365, 99, { width: 180, align: 'right' });
+    if (data.validUntil) doc.text(`Valid until: ${data.validUntil}`, 365, 113, { width: 180, align: 'right' });
+    let y = Math.max(147, issuerBottom + 15);
+    const newPage = () => { doc.addPage(); y = 42; };
+    doc.strokeColor(COLORS.line).lineWidth(1).moveTo(PAGE.left, y).lineTo(PAGE.right, y).stroke();
+    y += 18;
+    if (y + 300 > PAGE.bottom) newPage();
+    doc.fillColor(COLORS.accent).font('Helvetica-Bold').fontSize(8).text('BILL TO', PAGE.left, y);
+    doc.fillColor(COLORS.muted).text('INVOICE CONTEXT', 330, y);
+    y += 15;
+    const customer = (data.clientCompany || data.clientName || 'Customer').replace(/\s+/g, ' ');
+    doc.fillColor(COLORS.ink).font('Helvetica-Bold').fontSize(12).text(customer, PAGE.left, y, { width: 250 });
+    let clientY = doc.y + 5;
+    doc.fillColor(COLORS.text).font('Helvetica').fontSize(9);
+    for (const value of [data.clientCompany && data.clientName !== data.clientCompany ? `Attention: ${data.clientName}` : '', data.clientEmail ? `Email: ${data.clientEmail}` : '', data.clientPhone ? `Phone / ID: ${data.clientPhone}` : '']) {
+      if (!value) continue;
+      doc.text(value.replace(/\s+/g, ' '), PAGE.left, clientY, { width: 250 });
+      clientY = doc.y + 3;
     }
+    doc.text(`Channel: ${(data.channel || 'Direct').toUpperCase().replace(/\s+/g, ' ')}`, 330, y + 2, { width: 200 });
+    if (data.companySize) doc.text(`Company size: ${data.companySize.replace(/\s+/g, ' ')}`, 330, doc.y + 4, { width: 200 });
+    y = Math.max(clientY + 12, doc.y + 12, y + 48);
+    if (y + 80 > PAGE.bottom) newPage();
+    doc.fillColor(COLORS.ink).font('Helvetica-Bold').fontSize(10).text('INVOICED SERVICES', PAGE.left, y);
+    y += 17;
+
+    const columns = { number: 50, description: 78, qty: 273, unit: 335, total: 435 };
+    const drawTableHeader = () => {
+      doc.rect(PAGE.left, y, PAGE.right - PAGE.left, 22).fill(COLORS.paper);
+      doc.fillColor(COLORS.ink).font('Helvetica-Bold').fontSize(7.5);
+      doc.text('#', columns.number + 8, y + 7);
+      doc.text('DESCRIPTION', columns.description, y + 7, { width: 190 });
+      doc.text('QTY', columns.qty, y + 7, { width: 55, align: 'right' });
+      doc.text('UNIT PRICE', columns.unit, y + 7, { width: 95, align: 'right' });
+      doc.text('TOTAL', columns.total, y + 7, { width: 102, align: 'right' });
+      y += 22;
+    };
+    drawTableHeader();
+    data.items.forEach((item, index) => {
+      const description = `${item.itemCode ? `${item.itemCode} · ` : ''}${item.description}`.replace(/\s+/g, ' ');
+      const quantity = `${item.quantity} ${item.unit || 'unit'}`.replace(/\s+/g, ' ');
+      const descriptionHeight = doc.font('Helvetica').fontSize(8.5).heightOfString(description, { width: 190, lineGap: 2 });
+      const quantityHeight = doc.fontSize(8).heightOfString(quantity, { width: 55 });
+      const rowHeight = Math.max(27, descriptionHeight + 14, quantityHeight + 16);
+      const reserve = index === data.items.length - 1 ? 66 : 0;
+      if (y + rowHeight + reserve > PAGE.bottom) { newPage(); drawTableHeader(); }
+      if (index % 2 === 1) doc.rect(PAGE.left, y, PAGE.right - PAGE.left, rowHeight).fill('#faf8f5');
+      doc.fillColor(COLORS.muted).font('Helvetica').fontSize(8).text(String(index + 1), columns.number + 8, y + 8);
+      doc.fillColor(COLORS.text).font('Helvetica').fontSize(8.5).text(description, columns.description, y + 7, { width: 190, lineGap: 2 });
+      doc.fillColor(COLORS.muted).fontSize(8).text(quantity, columns.qty, y + 8, { width: 55, align: 'right' });
+      doc.text(formatInr(item.unitPricePaise), columns.unit, y + 8, { width: 95, align: 'right' });
+      doc.fillColor(COLORS.ink).font('Helvetica-Bold').text(formatInr(item.lineTotalPaise), columns.total, y + 8, { width: 102, align: 'right' });
+      y += rowHeight;
+      doc.strokeColor(COLORS.line).lineWidth(0.5).moveTo(PAGE.left, y).lineTo(PAGE.right, y).stroke();
+    });
+
+    y += 12;
+    doc.fillColor(COLORS.muted).font('Helvetica').fontSize(9).text('Subtotal', 350, y);
+    doc.fillColor(COLORS.ink).font('Helvetica-Bold').text(formatInr(data.subtotalPaise), 350, y, { width: 195, align: 'right' });
+    y += 17;
+    doc.rect(310, y - 4, 235, 27).fill(COLORS.ink);
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(9).text('INVOICE TOTAL', 320, y + 4);
+    doc.fillColor(COLORS.accent).fontSize(10).text(formatInr(data.totalPaise), 399, y + 4, { width: 136, align: 'right' });
+    y += 37;
+
+    const addTextSection = (heading: string, body?: string) => {
+      if (!body?.trim()) return;
+      if (y + 42 > PAGE.bottom - 25) newPage();
+      doc.fillColor(COLORS.ink).font('Helvetica-Bold').fontSize(9).text(heading, PAGE.left, y, { lineBreak: false });
+      y += 14;
+      doc.fillColor(COLORS.muted).font('Helvetica').fontSize(8.5);
+      doc.text(body.trim(), PAGE.left, y, { width: PAGE.right - PAGE.left, lineGap: 2, paragraphGap: 3 });
+      y = doc.y + 9;
+    };
+    addTextSection('INVOICE NOTES', data.notes);
+    addTextSection('TERMS & CONDITIONS', data.termsAndConditions);
+
+    const pages = doc.bufferedPageRange();
+    for (let index = 0; index < pages.count; index += 1) {
+      doc.switchToPage(index);
+      doc.page.margins.bottom = 0;
+      doc.strokeColor(COLORS.line).lineWidth(0.5).moveTo(PAGE.left, 804).lineTo(PAGE.right, 804).stroke();
+      doc.fillColor(COLORS.muted).font('Helvetica').fontSize(7)
+        .text(`${issuer.name} · ${issuer.email}`, PAGE.left, 813, { width: 400, height: 18, ellipsis: true });
+      doc.text(`${index + 1} / ${pages.count}`, 460, 813, { width: 85, align: 'right' });
+    }
+    doc.end();
   });
 }

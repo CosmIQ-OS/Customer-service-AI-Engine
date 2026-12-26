@@ -6,6 +6,9 @@ import { getCustomerProfileTool } from './profile.js';
 import { escalateToHumanTool } from './escalation.js';
 import { getIntakeTool, saveIntakeTool } from './intake.js';
 
+// Separate entry point: never expose founder capabilities in createSupportTools.
+export { runFounderCommand } from './founder.js';
+
 export function createSupportTools(): ToolRegistry {
   return new ToolRegistry()
     .register(listServicesTool)

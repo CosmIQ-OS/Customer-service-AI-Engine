@@ -27,6 +27,14 @@ const envSchema = z.object({
   ),
   OPENAI_BASE_URL: z.string().url().default('https://api.openai.com/v1'),
   OPENAI_API_KEY: z.string().optional(),
+  NEXTCLOUD_AUTHORIZATION: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().trim().regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Expected base64 only').optional(),
+  ),
+  NEXTCLOUD_MCP_URL: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.url({ protocol: /^https$/ }).optional(),
+  ),
   LLM_MODEL: z.string().min(1).default('gpt-4o-mini'),
   PRICING_LLM_MODEL: z.preprocess(
     (value) => (value === '' ? undefined : value),

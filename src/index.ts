@@ -10,6 +10,7 @@ import { createLLMProvider } from './llm/index.js';
 import { AdminAuth } from './auth/admin-auth.js';
 import { ensureDefaultSettings } from './db/repositories/settings.js';
 import { activePriceTable, publishPriceTable } from './db/repositories/pricing.js';
+import { NextcloudTasks } from './tools/nextcloud.js';
 
 export async function bootstrap() {
   const config = loadConfig();
@@ -88,6 +89,12 @@ export async function bootstrap() {
     webhookSecret: config.CHANNEL_WEBHOOK_SECRET,
     whatsappVerifyToken: config.WHATSAPP_VERIFY_TOKEN,
     whatsappAppSecret: config.WHATSAPP_APP_SECRET,
+    nextcloud: config.NEXTCLOUD_AUTHORIZATION
+      ? new NextcloudTasks({
+          url: config.NEXTCLOUD_MCP_URL,
+          authorization: config.NEXTCLOUD_AUTHORIZATION,
+        })
+      : undefined,
   });
 
   const server = app.listen(config.PORT, () => {

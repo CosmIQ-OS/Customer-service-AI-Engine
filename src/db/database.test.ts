@@ -34,7 +34,8 @@ describe('PostgreSQL database layer', () => {
     const first = await openDatabase(dataDir);
     assert.equal(first.driver, 'pglite');
     const migrations = await first.query<{ name: string }>('SELECT name FROM schema_migrations ORDER BY name');
-    assert.equal(migrations.rows.length, 14);
+    assert.equal(migrations.rows.length, 17);
+    assert.ok(migrations.rows.some((r) => r.name === '017_finance_ledger.sql'));
     assert.ok(migrations.rows.some((r) => r.name === '008_catalog_and_settings.sql'));
     assert.ok(migrations.rows.some((r) => r.name === '009_proposals_and_website_leads.sql'));
     assert.ok(migrations.rows.some((r) => r.name === '010_lead_status_and_workflow.sql'));

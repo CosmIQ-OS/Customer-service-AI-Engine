@@ -69,8 +69,14 @@ async function createEngine(): Promise<SupportEngine> {
 
 let passed = 0;
 const failures: string[] = [];
+const excludedWhatsApp = process.env.EVAL_EXCLUDE_WHATSAPP === 'true';
+let skipped = 0;
 
 for (const c of cases) {
+  if (excludedWhatsApp && c.channel.toLowerCase() === 'whatsapp') {
+    skipped += 1;
+    continue;
+  }
   const engine = await createEngine();
   try {
     let sessionId = '';
@@ -142,7 +148,8 @@ for (const c of cases) {
   }
 }
 
-console.log(`\n${passed}/${cases.length} golden conversations passed`);
+console.log(`\n${passed}/${cases.length - skipped} golden conversations passed`);
+if (skipped > 0) console.log(`Skipped ${skipped} WhatsApp case(s) by request.`);
 if (failures.length) {
   console.log('Failures:\n- ' + failures.join('\n- '));
   process.exit(1);

@@ -24,8 +24,11 @@ import {
   type IntakeStatusFilter,
 } from './components/UiPrimitives';
 import { LogsAndSimulatorTab } from './components/LogsAndSimulatorTab';
+import { Customers } from './Customers';
+import { Finance } from './Finance';
+import { NextcloudTasks } from './NextcloudTasks';
 
-type TabKey = 'overview' | 'inbox' | 'intakes' | 'quotes' | 'proposals' | 'services' | 'logs';
+type TabKey = 'overview' | 'inbox' | 'intakes' | 'quotes' | 'proposals' | 'services' | 'customers' | 'finance' | 'nextcloud' | 'logs';
 type ThemeMode = 'light' | 'dark';
 
 function getInitialTheme(): ThemeMode {
@@ -292,16 +295,16 @@ export function App() {
           </div>
           <div className="brand-text">
             <h1>
-              <span>COSMIQ OS</span>
+              <span>CosmIQ OS</span>
             </h1>
-            <p>Deterministic quotations, WhatsApp enquiry routing &amp; human handover</p>
+            <p>Founders OS · Support, customers &amp; finance</p>
           </div>
         </div>
 
         <div className="toolbar">
           <div className="ai-confidence-pill">
             <span className="ai-pulse-dot" />
-            <span>LIMS &amp; WHATSAPP ENGINE ACTIVE</span>
+            <span>ADMIN WORKSPACE</span>
           </div>
 
           <NotificationBell
@@ -389,6 +392,30 @@ export function App() {
         >
           <span>CATALOG &amp; PRICING</span>
           <span className="tab-badge">{services.length}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'customers' ? 'active' : ''}`}
+          onClick={() => setActiveTab('customers')}
+        >
+          <span>CUSTOMERS</span>
+        </button>
+
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'finance' ? 'active' : ''}`}
+          onClick={() => setActiveTab('finance')}
+        >
+          <span>FINANCE</span>
+        </button>
+
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'nextcloud' ? 'active' : ''}`}
+          onClick={() => setActiveTab('nextcloud')}
+        >
+          <span>AI &amp; TASKS</span>
         </button>
 
         <button
@@ -765,6 +792,10 @@ export function App() {
           <PriceTables services={services} />
         </div>
       )}
+
+      {activeTab === 'customers' && <Customers />}
+      {activeTab === 'finance' && <Finance />}
+      {activeTab === 'nextcloud' && <NextcloudTasks />}
 
       {/* 07 TELEMETRY & LOGS */}
       {activeTab === 'logs' && (

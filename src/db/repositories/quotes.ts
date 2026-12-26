@@ -1,4 +1,5 @@
 import { UTC_NOW_SQL, type DB, type DBExecutor } from '../database.js';
+import { DEFAULT_INVOICE_BRAND, decodeInvoiceLogo, type InvoiceBrand } from '../../pricing/invoice-brand.js';
 import { applyMargin, normalizeMarginPercent } from '../../pricing/margin.js';
 
 export type QuoteStatus =
@@ -15,6 +16,7 @@ export interface QuoteRecord {
   id: number;
   quote_number: string;
   session_id: string | null;
+  customer_id?: number | null;
   channel: string;
   external_user_id: string;
   intake_id: number | null;
@@ -42,6 +44,10 @@ export interface QuoteRecord {
   delivered_at: string | null;
   created_at: string;
   updated_at: string;
+  issuer_name?: string;
+  issuer_email?: string;
+  issuer_details?: string;
+  issuer_logo_data?: string;
 }
 
 export interface QuoteItemRecord {
@@ -73,6 +79,7 @@ function mapQuote(row: QuoteRecord): QuoteRecord {
   return {
     ...row,
     id: Number(row.id),
+    customer_id: row.customer_id == null ? null : Number(row.customer_id),
     intake_id: row.intake_id === null ? null : Number(row.intake_id),
     service_id: row.service_id === null ? null : Number(row.service_id),
     client_name: row.client_name ?? '',
@@ -108,9 +115,17 @@ export async function getQuote(db: DBExecutor, id: number): Promise<QuoteRecord 
   return row ? mapQuote(row) : undefined;
 }
 
-export async function listQuotes(db: DBExecutor, limit = 50): Promise<QuoteRecord[]> {
+// Keep the per-invoice logo snapshot out of bulk reads, including approval lists.
+const LIST_COLUMNS = `id, quote_number, session_id, customer_id, channel, external_user_id, intake_id,
+  service_id, service_name, client_name, client_email, company_size, terms_and_conditions,
+  status, currency, margin_percent, subtotal_paise, total_paise, margin_paise, notes,
+  created_by, approved_by, approved_at, expires_at, next_alert_at, alert_count,
+  decision_note, decided_by, delivered_at, created_at, updated_at, issuer_name, issuer_email, issuer_details`;
+
+export async function listQuotes(db: DBExecutor, limit = 50, invoicesOnly = false): Promise<QuoteRecord[]> {
   const { rows } = await db.query<QuoteRecord>(
-    'SELECT * FROM quotes ORDER BY created_at DESC, id DESC LIMIT $1',
+    `SELECT ${LIST_COLUMNS} FROM quotes ${invoicesOnly ? "WHERE quote_number LIKE 'INV-%'" : ''}
+     ORDER BY created_at DESC, id DESC LIMIT $1`,
     [limit],
   );
   return rows.map(mapQuote);
@@ -230,42 +245,63 @@ export interface ProposalInput {
   companySize?: string;
   serviceId?: number | null;
   serviceName?: string;
+  customerId?: number | null;
   marginPercent?: number;
-  status?: 'pending' | 'paid' | 'draft';
+  status?: 'pending' | 'paid';
   termsAndConditions?: string;
   notes?: string;
   createdBy?: string;
   items: ProposalItemInput[];
 }
 
+function invoiceLineTotal({ quantity, unitPricePaise }: ProposalItemInput): number {
+  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 100_000 ||
+      !Number.isSafeInteger(unitPricePaise) || unitPricePaise < 0 || unitPricePaise > 1_000_000_000_000) {
+    throw new Error('Invalid invoice quantity or unit price.');
+  }
+  // Round the decimal quantity once to whole paise, including exact half-paise ties.
+  const [mantissa, exponent = '0'] = String(quantity).split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const scale = 10n ** BigInt(fraction.length - Number(exponent));
+  const total = (BigInt(whole + fraction) * BigInt(unitPricePaise) + scale / 2n) / scale;
+  if (total > 100_000_000_000_000n) throw new Error('Invoice line total exceeds the supported range.');
+  return Number(total);
+}
+
 export async function createProposal(db: DB, input: ProposalInput): Promise<QuoteRecord> {
   if (input.items.length === 0) throw new Error('An invoice needs at least one line item.');
+  if (input.status !== undefined && input.status !== 'pending' && input.status !== 'paid') {
+    throw new Error('Manual invoices can only be pending or paid.');
+  }
+  const lineTotals = input.items.map(invoiceLineTotal);
+  const subtotalPaise = lineTotals.reduce((total, lineTotal) => total + lineTotal, 0);
+  if (!Number.isSafeInteger(subtotalPaise)) throw new Error('Invoice total exceeds the supported range.');
   return db.transaction(async (tx) => {
+    if (input.customerId != null) {
+      const customer = await tx.queryOne<{ id: number }>('SELECT id FROM customers WHERE id = $1', [input.customerId]);
+      if (!customer) throw new Error('Customer not found.');
+    }
     await tx.query('SELECT pg_advisory_xact_lock(71001)');
     const nextRow = await tx.queryOne<{ next: number }>('SELECT (COALESCE(MAX(id), 0) + 1)::int AS next FROM quotes');
     const next = Number(nextRow?.next ?? 1);
     const quoteNumber = `INV-${new Date().getUTCFullYear()}-${String(next).padStart(4, '0')}`;
 
-    const subtotalPaise = input.items.reduce(
-      (total, item) => total + Math.round(item.unitPricePaise * item.quantity),
-      0,
-    );
     const marginPercent = 0;
-    const totalPaise = input.items.reduce(
-      (total, item) => total + (item.lineTotalPaise ?? Math.round(item.unitPricePaise * item.quantity)),
-      0,
-    );
+    const totalPaise = subtotalPaise;
     const invoiceStatus: QuoteStatus = input.status ?? 'pending';
+    const brand = await getInvoiceBranding(tx);
 
     const quote = await tx.queryOne<QuoteRecord>(
       `INSERT INTO quotes
         (quote_number, session_id, channel, external_user_id, intake_id, service_id, service_name,
-         client_name, client_email, company_size, terms_and_conditions,
-         status, margin_percent, subtotal_paise, total_paise, margin_paise, notes, created_by)
+          client_name, client_email, company_size, terms_and_conditions, customer_id,
+          issuer_name, issuer_email, issuer_details, issuer_logo_data,
+          status, margin_percent, subtotal_paise, total_paise, margin_paise, notes, created_by)
        VALUES
         ($1, $2, $3, $4, $5, $6, $7,
-         $8, $9, $10, $11,
-         $12, $13, $14, $15, $16, $17, $18)
+          $8, $9, $10, $11, $12,
+          $13, $14, $15, $16,
+          $17, $18, $19, $20, $21, $22, $23)
        RETURNING *`,
       [
         quoteNumber,
@@ -279,6 +315,11 @@ export async function createProposal(db: DB, input: ProposalInput): Promise<Quot
         input.clientEmail ?? '',
         input.companySize ?? '',
         input.termsAndConditions ?? '',
+        input.customerId ?? null,
+        brand.name,
+        brand.email,
+        brand.details,
+        brand.logoData,
         invoiceStatus,
         marginPercent,
         subtotalPaise,
@@ -292,7 +333,7 @@ export async function createProposal(db: DB, input: ProposalInput): Promise<Quot
 
     for (let index = 0; index < input.items.length; index += 1) {
       const item = input.items[index];
-      const lineTotal = item.lineTotalPaise ?? Math.round(item.unitPricePaise * item.quantity);
+      const lineTotal = lineTotals[index];
       await tx.query(
         `INSERT INTO quote_items
           (quote_id, service_id, price_item_id, item_code, description, unit, quantity,
@@ -318,9 +359,44 @@ export async function createProposal(db: DB, input: ProposalInput): Promise<Quot
   });
 }
 
+export type InvoiceBranding = Required<InvoiceBrand>;
+
+export async function getInvoiceBranding(db: DBExecutor): Promise<InvoiceBranding> {
+  const { rows } = await db.query<{ key: string; value: string }>(
+    "SELECT key, value FROM app_settings WHERE key LIKE 'invoice_brand_%'",
+  );
+  const values = new Map(rows.map((row) => [row.key, row.value]));
+  return {
+    name: values.get('invoice_brand_name') || DEFAULT_INVOICE_BRAND.name,
+    email: values.get('invoice_brand_email') || DEFAULT_INVOICE_BRAND.email,
+    details: values.get('invoice_brand_details') ?? DEFAULT_INVOICE_BRAND.details,
+    logoData: values.get('invoice_brand_logo_data') ?? '',
+  };
+}
+
+export async function setInvoiceBranding(db: DB, input: InvoiceBranding, adminId: number | null): Promise<InvoiceBranding> {
+  if (input.logoData) decodeInvoiceLogo(input.logoData);
+  const values = Object.entries({
+    invoice_brand_name: input.name,
+    invoice_brand_email: input.email,
+    invoice_brand_details: input.details,
+    invoice_brand_logo_data: input.logoData,
+  });
+  await db.transaction(async (tx) => {
+    for (const [key, value] of values) {
+      await tx.query(
+        `INSERT INTO app_settings (key, value, updated_by, updated_at) VALUES ($1, $2, $3, ${UTC_NOW_SQL})
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+        [key, value, adminId],
+      );
+    }
+  });
+  return getInvoiceBranding(db);
+}
+
 export async function listPendingApprovals(db: DBExecutor, limit = 50): Promise<QuoteRecord[]> {
   const { rows } = await db.query<QuoteRecord>(
-    `SELECT * FROM quotes WHERE status = 'pending_approval'
+    `SELECT ${LIST_COLUMNS} FROM quotes WHERE status = 'pending_approval'
      ORDER BY COALESCE(expires_at, created_at) ASC, id ASC LIMIT $1`,
     [limit],
   );
@@ -340,7 +416,7 @@ export async function listPendingForSession(
   exceptId: number,
 ): Promise<QuoteRecord[]> {
   const { rows } = await db.query<QuoteRecord>(
-    "SELECT * FROM quotes WHERE session_id = $1 AND status = 'pending_approval' AND id <> $2",
+    `SELECT ${LIST_COLUMNS} FROM quotes WHERE session_id = $1 AND status = 'pending_approval' AND id <> $2`,
     [sessionId, exceptId],
   );
   return rows.map(mapQuote);
@@ -380,7 +456,7 @@ export async function supersedePendingQuotes(db: DBExecutor, ids: number[]): Pro
 /** Pending quotes whose 6-hour reminder is due. */
 export async function dueForRealert(db: DBExecutor, nowSql: string, limit = 50): Promise<QuoteRecord[]> {
   const { rows } = await db.query<QuoteRecord>(
-    `SELECT * FROM quotes WHERE status = 'pending_approval'
+    `SELECT ${LIST_COLUMNS} FROM quotes WHERE status = 'pending_approval'
        AND next_alert_at IS NOT NULL AND next_alert_at <= $1
      ORDER BY next_alert_at ASC, id ASC LIMIT $2`,
     [nowSql, limit],
@@ -486,8 +562,23 @@ export async function updateQuoteStatus(
   id: number,
   status: QuoteStatus,
 ): Promise<QuoteRecord | undefined> {
+  if (status === 'pending' || status === 'paid') return updateInvoiceStatus(db, id, status);
   const row = await db.queryOne<QuoteRecord>(
     `UPDATE quotes SET status = $1, updated_at = ${UTC_NOW_SQL} WHERE id = $2 RETURNING *`,
+    [status, id],
+  );
+  return row ? mapQuote(row) : undefined;
+}
+
+export async function updateInvoiceStatus(
+  db: DBExecutor,
+  id: number,
+  status: 'pending' | 'paid',
+): Promise<QuoteRecord | undefined> {
+  if (status !== 'pending' && status !== 'paid') return undefined;
+  const row = await db.queryOne<QuoteRecord>(
+    `UPDATE quotes SET status = $1, updated_at = ${UTC_NOW_SQL}
+     WHERE id = $2 AND quote_number LIKE 'INV-%' AND status IN ('pending', 'paid') RETURNING ${LIST_COLUMNS}`,
     [status, id],
   );
   return row ? mapQuote(row) : undefined;

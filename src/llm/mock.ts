@@ -41,6 +41,20 @@ export class MockLLMProvider implements LLMProvider {
     }
 
     const text = userText.toLowerCase();
+    if (request.tools?.some(tool => tool.name === 'income_report')) {
+      const task = /^(?:add|create|prepare) (?:a )?(?:nextcloud )?task[: ]+(.+?)(?: due (\d{4}-\d\d-\d\d))?$/i.exec(userText.trim());
+      const customer = /(?:customer|client)s?(?:\s*:\s*|\s+named\s+|\s+)(.+)$/i.exec(userText);
+      const status = /\b(paid|pending|unpaid|outstanding)\b/.exec(text)?.[1];
+      const selected = task ? toolCall('prepare_task', { summary: task[1], ...(task[2] && { due: task[2] }) })
+        : /\b(tasks?|nextcloud)\b/.test(text) ? toolCall('show_tasks', {})
+        : /\b(income|revenue|finance|receipts)\b/.test(text) ? toolCall('income_report', {})
+        : /\binvoices?\b/.test(text) ? toolCall('find_invoices', { ...(status && { status: status === 'paid' ? 'paid' : 'pending' }) })
+        : /\b(customers?|clients?)\b/.test(text) ? toolCall('find_customers', customer ? { search: customer[1] } : {})
+        : /\b(services?|catalog)\b/.test(text) ? toolCall('service_catalog', {})
+        : /\b(requests?|tickets?)\b/.test(text) ? toolCall('open_requests', {}) : undefined;
+      if (!selected) return reply('');
+      return { message: { role: 'assistant', content: '', toolCalls: [selected] }, usage: { ...ZERO_USAGE } };
+    }
     const hindi = /[\u0900-\u097F]/.test(userText);
     let call: ToolCall | undefined;
     const intake = parseIntakeFields(userText);

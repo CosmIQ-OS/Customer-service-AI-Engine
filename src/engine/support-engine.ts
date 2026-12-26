@@ -29,7 +29,8 @@ import { AdapterRegistry } from './channels/adapter.js';
 import { ConversationService, DEFAULT_IDLE_MINUTES } from './conversations/conversation-service.js';
 import { guardPrice } from './price-guard.js';
 import { AgentLoop, type AgentRunResult, type ExecutedToolCall } from '../kernel/agent-loop.js';
-import { createSupportTools } from '../tools/index.js';
+import { createSupportTools, runFounderCommand } from '../tools/index.js';
+import type { NextcloudTasks } from '../tools/nextcloud.js';
 import type { LLMProvider } from '../llm/types.js';
 import { SUPPORT_PROMPT_VERSION } from '../llm/prompts.js';
 import { NotificationHub } from '../notifications/notification-hub.js';
@@ -103,6 +104,10 @@ export class SupportEngine {
     });
   }
 
+  get tenantId() { return this.config.tenantId; }
+  founderCommand(input: { text: string; calendar?: string }, adminId: string, tasks?: NextcloudTasks) {
+    return runFounderCommand(this.db, this.config, input, adminId, tasks);
+  }
   listServices() { return servicesRepo.listServices(this.db); }
   getService(id: number) { return servicesRepo.getServiceById(this.db, id); }
   createService(input: Parameters<typeof servicesRepo.createService>[1]) { return servicesRepo.createService(this.db, input); }
@@ -178,8 +183,8 @@ export class SupportEngine {
     });
     return created;
   }
-  async updateQuoteStatus(id: number, status: quotesRepo.QuoteStatus, adminId: number | null = null) {
-    const updated = await quotesRepo.updateQuoteStatus(this.db, id, status);
+  async updateQuoteStatus(id: number, status: 'pending' | 'paid', adminId: number | null = null) {
+    const updated = await quotesRepo.updateInvoiceStatus(this.db, id, status);
     if (updated) {
       await logsRepo.createLog(this.db, {
         channel: updated.channel,

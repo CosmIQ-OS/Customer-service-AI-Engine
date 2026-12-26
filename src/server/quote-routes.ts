@@ -3,7 +3,9 @@ import { z } from 'zod';
 import type { SupportEngine } from '../engine/support-engine.js';
 import { MAX_QUOTE_MARGIN, MIN_QUOTE_MARGIN } from '../pricing/margin.js';
 import { generateProposalPdf } from '../pricing/proposal-pdf.js';
+import { DEFAULT_INVOICE_BRAND, InvalidInvoiceLogo } from '../pricing/invoice-brand.js';
 import { generateContractProposalPdf } from '../pricing/contract-proposal-pdf.js';
+import * as quotesRepo from '../db/repositories/quotes.js';
 import { asyncHandler } from './async-handler.js';
 
 const marginSchema = z.object({
@@ -71,7 +73,7 @@ const proposalItemSchema = z.object({
   serviceId: z.number().int().positive().nullable().optional(),
   priceItemId: z.number().int().positive().nullable().optional(),
   itemCode: z.string().max(50).optional(),
-  description: z.string().min(1).max(500),
+  description: z.string().trim().min(1).max(500),
   unit: z.string().max(50).optional(),
   quantity: z.number().positive().max(100_000),
   unitPricePaise: z.number().int().nonnegative().max(1_000_000_000_000),
@@ -79,24 +81,32 @@ const proposalItemSchema = z.object({
 });
 
 const createProposalSchema = z.object({
+  customerId: z.number().int().positive().nullable().optional(),
   sessionId: z.string().nullable().optional(),
   channel: z.string().max(50).optional(),
   externalUserId: z.string().max(255).optional(),
   intakeId: z.number().int().positive().nullable().optional(),
-  clientName: z.string().min(1).max(255),
+  clientName: z.string().trim().min(1).max(255),
   clientEmail: z.string().max(255).optional(),
   companySize: z.string().max(50).optional(),
   serviceId: z.number().int().positive().nullable().optional(),
   serviceName: z.string().max(255).optional(),
   marginPercent: z.number().finite().optional(),
-  status: z.enum(['pending', 'paid', 'draft']).optional(),
+  status: z.enum(['pending', 'paid']).optional(),
   termsAndConditions: z.string().max(50_000).optional(),
   notes: z.string().max(2000).optional(),
   items: z.array(proposalItemSchema).min(1).max(100),
 });
 
 const updateInvoiceStatusSchema = z.object({
-  status: z.enum(['pending', 'paid', 'draft', 'approved', 'rejected']),
+  status: z.enum(['pending', 'paid']),
+});
+
+const invoiceBrandingSchema = z.object({
+  name: z.string().trim().min(1).max(255).regex(/^[^\r\n]+$/, 'Enter a single-line issuer name.'),
+  email: z.string().trim().email().max(255),
+  details: z.string().trim().max(2000),
+  logoData: z.string().max(1_333_360, 'Logo must be at most 1 MB.'),
 });
 
 const proposalSettingsSchema = z.object({
@@ -173,6 +183,21 @@ const updateContractProposalStatusSchema = z.object({
 export function createQuoteRouter(engine: SupportEngine): Router {
   const router = Router();
 
+  router.get('/invoice-settings', asyncHandler(async (_req, res) => {
+    res.json(await quotesRepo.getInvoiceBranding(engine.db));
+  }));
+
+  router.put('/invoice-settings', asyncHandler(async (req, res) => {
+    const parsed = invoiceBrandingSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+    try {
+      res.json(await quotesRepo.setInvoiceBranding(engine.db, parsed.data, res.locals.admin?.id ?? null));
+    } catch (error) {
+      if (error instanceof InvalidInvoiceLogo) return res.status(400).json({ error: error.message });
+      throw error;
+    }
+  }));
+
   router.get('/settings', asyncHandler(async (_req, res) => {
     res.json(await settingsPayload(engine));
   }));
@@ -222,8 +247,11 @@ export function createQuoteRouter(engine: SupportEngine): Router {
   }));
 
   router.get('/quotes', asyncHandler(async (req, res) => {
-    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
-    res.json({ quotes: await engine.listQuotes(limit) });
+    const limit = Math.trunc(Math.min(Math.max(Number(req.query.limit) || 50, 1), 200));
+    const quotes = req.query.kind === 'invoice'
+      ? await quotesRepo.listQuotes(engine.db, limit, true)
+      : await engine.listQuotes(limit);
+    res.json({ quotes });
   }));
 
   router.get('/approvals', asyncHandler(async (_req, res) => {
@@ -317,11 +345,12 @@ export function createQuoteRouter(engine: SupportEngine): Router {
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.flatten() });
     }
-    const created = await engine.createProposal({
-      ...parsed.data,
-      createdBy: res.locals.admin?.username || 'admin',
-    });
-    res.status(201).json(created);
+    try {
+      const created = await engine.createProposal({ ...parsed.data, createdBy: res.locals.admin?.username || 'admin' });
+      res.status(201).json(created);
+    } catch (error) {
+      res.status(quoteErrorStatus(error)).json({ error: quoteErrorMessage(error) });
+    }
   }));
 
   router.get(['/quotes/:id/pdf', '/proposals/:id/pdf'], asyncHandler(async (req, res) => {
@@ -341,7 +370,7 @@ export function createQuoteRouter(engine: SupportEngine): Router {
       clientName: quote.client_name || quote.service_name || 'Valued Client',
       clientCompany: quote.client_name || quote.service_name,
       clientEmail: quote.client_email || undefined,
-      clientPhone: quote.external_user_id,
+      clientPhone: [quote.client_email, quote.client_name].includes(quote.external_user_id) ? undefined : quote.external_user_id,
       companySize: quote.company_size || undefined,
       channel: quote.channel,
       items: items.map((it) => ({
@@ -357,6 +386,12 @@ export function createQuoteRouter(engine: SupportEngine): Router {
       totalPaise: quote.total_paise,
       termsAndConditions: quote.terms_and_conditions || undefined,
       notes: quote.notes || undefined,
+      issuer: {
+        name: quote.issuer_name || DEFAULT_INVOICE_BRAND.name,
+        email: quote.issuer_email || DEFAULT_INVOICE_BRAND.email,
+        details: quote.issuer_details ?? DEFAULT_INVOICE_BRAND.details,
+        logoData: quote.issuer_logo_data || undefined,
+      },
     });
 
     const disposition = req.query.inline === '1' ? 'inline' : 'attachment';
